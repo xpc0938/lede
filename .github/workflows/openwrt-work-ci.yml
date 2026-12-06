@@ -569,6 +569,13 @@ jobs:
           #
           sed -i 's/^[ \t]*//g' ./.config
           make defconfig
+          # Fail early if a missing source or dependency silently drops WebDAV.
+          for package in gowebdav luci-app-webdav; do
+            grep -qx "CONFIG_PACKAGE_${package}=y" .config || {
+              echo "::error::WebDAV package was not selected: ${package}"
+              exit 1
+            }
+          done
           cp .config config-${DATE}
           ./scripts/diffconfig.sh > diffconfig-${DATE}
           echo "======================= .config ==========================="

@@ -1,0 +1,12 @@
+{
+	"luci-app-webdav": {
+		"description": "Manage WebDAV configuration and read service status",
+		"read": {
+			"uci": ["webdav"],
+			"ubus": {"service": ["list"]}
+		},
+		"write": {
+			"uci": ["webdav"]
+		}
+	}
+}
