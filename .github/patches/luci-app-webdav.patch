@@ -1,0 +1,297 @@
+diff --git a/package/lean/luci-app-webdav/Makefile b/package/lean/luci-app-webdav/Makefile
+new file mode 100644
+index 0000000..10c78b6
+--- /dev/null
++++ b/package/lean/luci-app-webdav/Makefile
+@@ -0,0 +1,13 @@
++include $(TOPDIR)/rules.mk
++
++LUCI_TITLE:=LuCI support for hacdias WebDAV
++LUCI_DEPENDS:=+luci-base +gowebdav +jshn
++PKG_LICENSE:=Apache-2.0
++
++define Package/luci-app-webdav/conffiles
++/etc/config/webdav
++endef
++
++include $(TOPDIR)/feeds/luci/luci.mk
++
++# call BuildPackage - OpenWrt buildroot signature
+diff --git a/package/lean/luci-app-webdav/README.md b/package/lean/luci-app-webdav/README.md
+new file mode 100644
+index 0000000..dc66877
+--- /dev/null
++++ b/package/lean/luci-app-webdav/README.md
+@@ -0,0 +1,21 @@
++# WebDAV for LuCI
++
++This package adds a JavaScript LuCI page, UCI configuration and a procd service
++for the existing `gowebdav` package (`hacdias/webdav` 5.7.4). It does not replace
++the backend. The package belongs in `package/lean/`, alongside the LuCI feed.
++
++Select `CONFIG_PACKAGE_luci-app-webdav=y`; its dependencies include `gowebdav`
++and `jshn`. The firmware workflow checks that both WebDAV packages remain
++selected after `make defconfig`.
++
++Open **Services → WebDAV**, select an interface, an existing shared directory,
++port, username and password, then enable and save/apply. The default is disabled
++and read only, with `/mnt` as the directory and `lan` as the interface. The
++service binds only to that interface's IPv4 address, and refuses to start if
++the directory, credentials or address are unavailable.
++
++`/etc/config/webdav` is preserved across upgrades. The named section is
++`config webdav 'main'`. Existing configurations with another schema need to be
++migrated to the supplied format before use. Settings are translated to a
++private JSON file under `/var/run/webdav/`; passwords are never passed in command
++arguments. Service logs are available with `logread -e webdav`.
+diff --git a/package/lean/luci-app-webdav/htdocs/luci-static/resources/view/webdav.js b/package/lean/luci-app-webdav/htdocs/luci-static/resources/view/webdav.js
+new file mode 100644
+index 0000000..f300dac
+--- /dev/null
++++ b/package/lean/luci-app-webdav/htdocs/luci-static/resources/view/webdav.js
+@@ -0,0 +1,88 @@
++'use strict';
++'require view';
++'require form';
++'require uci';
++'require rpc';
++'require poll';
++'require tools.widgets as widgets';
++
++var getService = rpc.declare({
++	object: 'service',
++	method: 'list',
++	params: ['name'],
++	expect: { '': {} }
++});
++
++return view.extend({
++	load: function() {
++		return uci.load('webdav');
++	},
++
++	render: function() {
++		var m, s, o;
++		var status = E('p', {}, _('Checking service status…'));
++
++		m = new form.Map('webdav', _('WebDAV'),
++			_('Share a directory with authenticated WebDAV clients. The server listens on the IPv4 address of the selected interface.'));
++		s = m.section(form.NamedSection, 'main', 'webdav', _('Settings'));
++		s.addremove = false;
++
++		o = s.option(form.Flag, 'enabled', _('Enable'));
++		o.default = '0';
++		o.rmempty = false;
++
++		o = s.option(widgets.NetworkSelect, 'interface', _('Listen interface'));
++		o.default = 'lan';
++		o.multiple = false;
++		o.nocreate = true;
++		o.exclude = 'loopback';
++		o.rmempty = false;
++
++		o = s.option(form.Value, 'port', _('Port'));
++		o.datatype = 'range(1, 65535)';
++		o.default = '6065';
++		o.rmempty = false;
++
++		o = s.option(form.Value, 'directory', _('Shared directory'), _('Use an existing absolute directory path.'));
++		o.default = '/mnt';
++		o.rmempty = false;
++		o.validate = function(section_id, value) {
++			return value.charAt(0) === '/' || _('An absolute directory path is required.');
++		};
++
++		o = s.option(form.Value, 'username', _('Username'));
++		o.default = 'admin';
++		o.rmempty = false;
++		o.validate = function(section_id, value) {
++			return (value.length > 0 && value.indexOf(':') < 0 && value.indexOf('{env}') !== 0) || _('Enter a username without a colon or an environment reference.');
++		};
++
++		o = s.option(form.Value, 'password', _('Password'), _('Set a password before enabling the service.'));
++		o.password = true;
++		o.rmempty = false;
++		o.retain = true;
++		o.depends('enabled', '1');
++		o.validate = function(section_id, value) {
++			return (value.length > 0 && value.indexOf('{env}') !== 0) || _('A password is required.');
++		};
++
++		o = s.option(form.Flag, 'read_only', _('Read only'));
++		o.default = '1';
++		o.rmempty = false;
++
++		return m.render().then(function(form) {
++			poll.add(function() {
++				return getService('webdav').then(function(result) {
++					var instances = (result.webdav || {}).instances || {};
++					var running = Object.keys(instances).some(function(name) {
++						return instances[name].running;
++					});
++					status.textContent = running ? _('WebDAV is running') : _('WebDAV is not running');
++				}).catch(function() {
++					status.textContent = _('Unable to read service status');
++				});
++			}, 5);
++			return E('div', {}, [status, form]);
++		});
++	}
++});
+diff --git a/package/lean/luci-app-webdav/root/etc/config/webdav b/package/lean/luci-app-webdav/root/etc/config/webdav
+new file mode 100644
+index 0000000..62193c0
+--- /dev/null
++++ b/package/lean/luci-app-webdav/root/etc/config/webdav
+@@ -0,0 +1,8 @@
++config webdav 'main'
++	option enabled '0'
++	option interface 'lan'
++	option port '6065'
++	option directory '/mnt'
++	option username 'admin'
++	option password ''
++	option read_only '1'
+diff --git a/package/lean/luci-app-webdav/root/etc/init.d/webdav b/package/lean/luci-app-webdav/root/etc/init.d/webdav
+new file mode 100755
+index 0000000..5999176
+--- /dev/null
++++ b/package/lean/luci-app-webdav/root/etc/init.d/webdav
+@@ -0,0 +1,99 @@
++#!/bin/sh /etc/rc.common
++
++START=95
++STOP=10
++USE_PROCD=1
++
++webdav_error() {
++	logger -t webdav "$*"
++	return 1
++}
++
++start_service() {
++	local enabled interface address port directory username password read_only permissions runtime temporary
++
++	config_load webdav
++	config_get_bool enabled main enabled 0
++	[ "$enabled" = 1 ] || return 0
++
++	config_get interface main interface lan
++	config_get port main port 6065
++	config_get directory main directory /mnt
++	config_get username main username
++	config_get password main password
++	config_get_bool read_only main read_only 1
++
++	case "$port" in
++		''|*[!0-9]*) webdav_error 'Port must be between 1 and 65535'; return 1 ;;
++	esac
++	[ "$port" -ge 1 ] && [ "$port" -le 65535 ] || {
++		webdav_error 'Port must be between 1 and 65535'
++		return 1
++	}
++	case "$directory" in
++		/*) ;;
++		*) webdav_error 'Shared directory must be an absolute path'; return 1 ;;
++	esac
++	[ -d "$directory" ] || {
++		webdav_error 'Shared directory does not exist'
++		return 1
++	}
++	case "$username" in
++		''|*:*|'{'env'}'*) webdav_error 'A valid username is required'; return 1 ;;
++	esac
++	case "$password" in
++		''|'{'env'}'*) webdav_error 'A password is required; environment references are not supported'; return 1 ;;
++	esac
++
++	. /lib/functions/network.sh
++	network_get_ipaddr address "$interface"
++	[ -n "$address" ] || {
++		webdav_error 'Listen interface has no IPv4 address'
++		return 1
++	}
++
++	permissions=R
++	[ "$read_only" = 1 ] || permissions=CRUD
++	runtime=/var/run/webdav
++	(
++		umask 077
++		mkdir -p "$runtime" || exit 1
++		chmod 700 "$runtime" || exit 1
++		temporary="$(mktemp "$runtime/config.json.XXXXXX")" || exit 1
++		. /usr/share/libubox/jshn.sh
++		json_init
++		json_add_string address "$address"
++		json_add_int port "$port"
++		json_add_string directory "$directory"
++		json_add_string permissions "$permissions"
++		json_add_array users
++		json_add_object ''
++		json_add_string username "$username"
++		json_add_string password "$password"
++		json_close_object
++		json_close_array
++		json_dump > "$temporary" && mv -f "$temporary" "$runtime/config.json" || {
++			rm -f "$temporary"
++			exit 1
++		}
++	) || {
++		webdav_error 'Could not generate runtime configuration'
++		return 1
++	}
++
++	procd_open_instance
++	procd_set_param command /usr/bin/webdav --config "$runtime/config.json"
++	procd_set_param file /etc/config/webdav "$runtime/config.json"
++	procd_set_param respawn
++	procd_set_param stdout 1
++	procd_set_param stderr 1
++	procd_close_instance
++}
++
++service_triggers() {
++	local interface
++	config_load webdav
++	config_get interface main interface lan
++	procd_add_reload_trigger webdav
++	procd_add_interface_trigger 'interface.*' "$interface" /etc/init.d/webdav restart
++}
+diff --git a/package/lean/luci-app-webdav/root/usr/share/luci/menu.d/luci-app-webdav.json b/package/lean/luci-app-webdav/root/usr/share/luci/menu.d/luci-app-webdav.json
+new file mode 100644
+index 0000000..e069cad
+--- /dev/null
++++ b/package/lean/luci-app-webdav/root/usr/share/luci/menu.d/luci-app-webdav.json
+@@ -0,0 +1,14 @@
++{
++	"admin/services/webdav": {
++		"title": "WebDAV",
++		"order": 60,
++		"action": {
++			"type": "view",
++			"path": "webdav"
++		},
++		"depends": {
++			"acl": ["luci-app-webdav"],
++			"fs": {"/etc/config/webdav": "file"}
++		}
++	}
++}
+diff --git a/package/lean/luci-app-webdav/root/usr/share/rpcd/acl.d/luci-app-webdav.json b/package/lean/luci-app-webdav/root/usr/share/rpcd/acl.d/luci-app-webdav.json
+new file mode 100644
+index 0000000..fe64ee5
+--- /dev/null
++++ b/package/lean/luci-app-webdav/root/usr/share/rpcd/acl.d/luci-app-webdav.json
+@@ -0,0 +1,12 @@
++{
++	"luci-app-webdav": {
++		"description": "Manage WebDAV configuration and read service status",
++		"read": {
++			"uci": ["webdav"],
++			"ubus": {"service": ["list"]}
++		},
++		"write": {
++			"uci": ["webdav"]
++		}
++	}
++}

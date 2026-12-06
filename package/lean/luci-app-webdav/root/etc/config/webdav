@@ -1,8 +1,0 @@
-config webdav 'main'
-	option enabled '0'
-	option interface 'lan'
-	option port '6065'
-	option directory '/mnt'
-	option username 'admin'
-	option password ''
-	option read_only '1'

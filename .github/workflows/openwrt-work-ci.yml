@@ -278,6 +278,11 @@ jobs:
           # my-settings
           git clone https://github.com/xpc0938/default-xpc-settings.git
 
+      - name: Apply WebDAV LuCI patch
+        run: |
+          git apply --check .github/patches/luci-app-webdav.patch
+          git apply .github/patches/luci-app-webdav.patch
+
       - name: Update feeds
         run: |
           ./scripts/feeds update -a
