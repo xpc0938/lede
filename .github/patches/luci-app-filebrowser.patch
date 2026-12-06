@@ -1,0 +1,369 @@
+diff --git a/filebrowser/Makefile b/filebrowser/Makefile
+index d2b606d..fad78bb 100644
+--- a/filebrowser/Makefile
++++ b/filebrowser/Makefile
+@@ -6,7 +6,7 @@ include $(TOPDIR)/rules.mk
+ 
+ PKG_NAME:=filebrowser
+ PKG_VERSION:=2.63.23
+-PKG_RELEASE:=1
++PKG_RELEASE:=2
+ 
+ PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.gz
+ PKG_SOURCE_URL:=https://codeload.github.com/filebrowser/filebrowser/tar.gz/v${PKG_VERSION}?
+@@ -55,6 +55,10 @@ define Build/Compile
+ 	)
+ endef
+ 
++define Package/filebrowser/conffiles
++/etc/config/filebrowser
++endef
++
+ define Package/filebrowser/install
+ 	$(call GoPackage/Package/Install/Bin,$(1))
+ 
+diff --git a/luci-app-filebrowser/Makefile b/luci-app-filebrowser/Makefile
+index d97148b..031da4c 100644
+--- a/luci-app-filebrowser/Makefile
++++ b/luci-app-filebrowser/Makefile
+@@ -8,21 +8,19 @@ include $(TOPDIR)/rules.mk
+ PKG_NAME:=luci-app-filebrowser
+ PKG_MAINTAINER:=kenzok8 <https://github.com/kenzok78>
+ PKG_VERSION:=1.0
+-PKG_RELEASE:=1
++PKG_RELEASE:=2
+ 
+ LUCI_TITLE:=LuCI Support for FileBrowser
+-LUCI_DEPENDS:=+filebrowser
++LUCI_DEPENDS:=+filebrowser +luci-base +rpcd-mod-ucode
+ LUCI_PKGARCH:=all
+ LUCI_DESCRIPTION:=FileBrowser - a web-based file manager for your OpenWrt
+ 
+-define Package/$(PKG_NAME)/conffiles
+-/etc/config/filebrowser
+-/etc/init.d/filebrowser
+-endef
+-
+ define Package/$(PKG_NAME)/postinst
+ #!/bin/sh
+-	[ -z "$${IPKG_INSTROOT}" ] && /etc/init.d/filebrowser enable 2>/dev/null
++	[ -n "$${IPKG_INSTROOT}" ] || { \
++		/etc/init.d/filebrowser enable 2>/dev/null; \
++		/etc/init.d/rpcd reload 2>/dev/null; \
++	}
+ 	rm -f /tmp/luci-indexcache
+ exit 0
+ endef
+diff --git a/luci-app-filebrowser/htdocs/luci-static/resources/view/filebrowser/status.js b/luci-app-filebrowser/htdocs/luci-static/resources/view/filebrowser/status.js
+index 5f4c919..cd3e4de 100644
+--- a/luci-app-filebrowser/htdocs/luci-static/resources/view/filebrowser/status.js
++++ b/luci-app-filebrowser/htdocs/luci-static/resources/view/filebrowser/status.js
+@@ -3,6 +3,7 @@
+ 'require rpc';
+ 'require uci';
+ 'require form';
++'require poll';
+ 
+ var callStatus = rpc.declare({
+ 	object: 'luci.filebrowser',
+@@ -16,28 +17,76 @@ return view.extend({
+ 	},
+ 
+ 	render: function() {
+-		var m = new form.Map('filebrowser', _('File Browser'), _('FileBrowser - a web-based file manager'));
+-		
+-		var s = m.section(form.NamedSection, 'global', 'global', _('Running Status'));
+-		s.anonymous = true;
+-		
+-		var o = s.option(form.Value, 'port', _('Port'));
+-		o.optional = true;
++		var m, s, o;
++		var status = E('span', {}, _('Collecting data...'));
++		var openButton = E('a', {
++			'class': 'cbi-button cbi-button-apply',
++			'target': '_blank',
++			'rel': 'noopener noreferrer',
++			'style': 'display:none'
++		}, _('Enter interface'));
++
++		m = new form.Map('filebrowser', _('File Browser'),
++			_('FileBrowser - a web-based file manager'));
++		s = m.section(form.NamedSection, 'config', 'filebrowser', _('Global Settings'));
++		s.addremove = false;
++
++		o = s.option(form.Flag, 'enabled', _('Enable'));
++		o.rmempty = false;
++
++		o = s.option(form.ListValue, 'addr_type', _('Listen address'));
++		o.value('local', _('Localhost only'));
++		o.value('lan', _('LAN'));
++		o.value('wan', _('All IPv4 addresses'));
++		o.default = 'lan';
++		o.rmempty = false;
++
++		o = s.option(form.Value, 'port', _('Listen port'));
++		o.datatype = 'range(1, 65535)';
+ 		o.default = '8088';
+-		
+-		var status = s.option(form.DummyValue, '_status', _('Status'));
+-		status.load = function() {
+-			return callStatus().then(function(res) {
+-				this._running = res.status;
+-			}.bind(this));
+-		};
+-		status.render = function() {
+-			var running = this._running;
+-			var cls = running ? 'green' : 'red';
+-			var text = running ? _('RUNNING') : _('NOT RUNNING');
+-			return E('p', {}, E('span', { style: 'color:' + cls + ';' }, text));
++		o.rmempty = false;
++
++		function absolutePath(section_id, value) {
++			return value.charAt(0) === '/' || _('An absolute directory path is required.');
++		}
++
++		o = s.option(form.Value, 'root_dir', _('Root path'));
++		o.rmempty = false;
++		o.validate = absolutePath;
++
++		o = s.option(form.Value, 'db_dir', _('Database directory'));
++		o.rmempty = false;
++		o.validate = absolutePath;
++
++		o = s.option(form.Value, 'db_name', _('Database filename'));
++		o.rmempty = false;
++		o.validate = function(section_id, value) {
++			return (value.length > 0 && value !== '.' && value !== '..' && !/[\/\\]/.test(value)) || _('Enter a filename without a directory path.');
+ 		};
+-		
+-		return m.render();
++
++		return m.render().then(function(nodes) {
++			poll.add(function() {
++				return callStatus().then(function(result) {
++					status.textContent = (result.status ? _('RUNNING') : _('NOT RUNNING')) +
++						(result.version ? ' · ' + result.version : '');
++					status.style.color = result.status ? 'green' : 'red';
++					var port = uci.get('filebrowser', 'config', 'port') || '8088';
++					var addressType = uci.get('filebrowser', 'config', 'addr_type');
++					openButton.href = 'http://' + window.location.hostname + ':' + port + '/';
++					openButton.style.display = result.status && addressType !== 'local' ? '' : 'none';
++				}).catch(function() {
++					status.textContent = _('Unable to read service status');
++					status.style.color = 'red';
++					openButton.style.display = 'none';
++				});
++			}, 5);
++			return E('div', {}, [
++				E('div', { 'class': 'cbi-section' }, [
++					E('h3', {}, _('Running Status')),
++					E('p', {}, [status, ' ', openButton])
++				]),
++				nodes
++			]);
++		});
+ 	}
+-});
+\ No newline at end of file
++});
+diff --git a/luci-app-filebrowser/root/etc/config/filebrowser b/luci-app-filebrowser/root/etc/config/filebrowser
+deleted file mode 100644
+index 8cc2b3a..0000000
+--- a/luci-app-filebrowser/root/etc/config/filebrowser
++++ /dev/null
+@@ -1,13 +0,0 @@
+-
+-config global
+-	option address '0.0.0.0'
+-	option port '8088'
+-	option database '/etc/filebrowser.db'
+-	option username 'admin'
+-	option password 'admin'
+-	option ssl_cert ''
+-	option ssl_key ''
+-	option root_path '/root'
+-	option executable_directory '/tmp'
+-	option enable '0'
+-
+diff --git a/luci-app-filebrowser/root/etc/init.d/filebrowser b/luci-app-filebrowser/root/etc/init.d/filebrowser
+deleted file mode 100755
+index 4bee62a..0000000
+--- a/luci-app-filebrowser/root/etc/init.d/filebrowser
++++ /dev/null
+@@ -1,107 +0,0 @@
+-#!/bin/sh /etc/rc.common
+-
+-START=99
+-USE_PROCD=1
+-
+-LOG_PATH="/var/log/filebrowser.log"
+-
+-echolog() {
+-	echo -e "$(date "+%Y-%m-%d %H:%M:%S") $1" >> $LOG_PATH
+-}
+-
+-config_t_get() {
+-	local index=0
+-	[ -n "$4" ] && index="$4"
+-	local ret
+-	ret="$(uci get "filebrowser.@$1[$index].$2" 2>/dev/null)"
+-	[ -z "$ret" ] && ret="$3"
+-	echo "$ret"
+-}
+-
+-start_service() {
+-	local enabled
+-	enabled="$(config_t_get global enable 0)"
+-	[ "$enabled" = "0" ] && return
+-
+-	local address
+-	address="$(config_t_get global address 0.0.0.0)"
+-	local port
+-	port="$(config_t_get global port 8088)"
+-	local database
+-	database="$(config_t_get global database /etc/filebrowser.db)"
+-	local username
+-	username="$(config_t_get global username admin)"
+-	local password
+-	password="$(config_t_get global password admin)"
+-	local ssl_cert
+-	ssl_cert="$(config_t_get global ssl_cert '')"
+-	local ssl_key
+-	ssl_key="$(config_t_get global ssl_key '')"
+-	local root_path
+-	root_path="$(config_t_get global root_path /root)"
+-	local executable_directory
+-	executable_directory="$(config_t_get global executable_directory /tmp)"
+-
+-	[ ! -f "$executable_directory/filebrowser" ] && {
+-		echolog "$executable_directory/filebrowser not found, please download first"
+-		return 1
+-	}
+-
+-	local ssl_params=""
+-	if [ -n "$ssl_cert" ] && [ -n "$ssl_key" ]; then
+-		ssl_params="--ssl-cert $ssl_cert --ssl-key $ssl_key"
+-	fi
+-
+-	local hash_pass
+-	hash_pass="$("$executable_directory/filebrowser" hash "$password" 2>/dev/null)"
+-
+-	mkdir -p "$(dirname "$LOG_PATH")"
+-	"$executable_directory/filebrowser" \
+-		-a "$address" \
+-		-p "$port" \
+-		-r "$root_path" \
+-		-d "$database" \
+-		--username "$username" \
+-		--password "$hash_pass" \
+-		$ssl_params \
+-		-l "$LOG_PATH" >/dev/null 2>&1 &
+-}
+-
+-stop_service() {
+-	local executable_directory
+-	executable_directory="$(config_t_get global executable_directory /tmp)"
+-	local fb_bin="${executable_directory}/filebrowser"
+-
+-	local pids
+-	pids="$(pgrep -f "$fb_bin" 2>/dev/null)"
+-	if [ -n "$pids" ]; then
+-		for pid in $pids; do
+-			kill -TERM "$pid" 2>/dev/null
+-		done
+-		sleep 2
+-		pids="$(pgrep -f "$fb_bin" 2>/dev/null)"
+-		[ -n "$pids" ] && kill -KILL $pids 2>/dev/null
+-	fi
+-
+-	rm -f "$LOG_PATH"
+-}
+-
+-reload_service() {
+-	stop_service
+-	sleep 1
+-	start_service
+-}
+-
+-start() {
+-	start_service
+-}
+-
+-stop() {
+-	stop_service
+-}
+-
+-restart() {
+-	stop_service
+-	sleep 1
+-	start_service
+-}
+diff --git a/luci-app-filebrowser/root/usr/share/luci/menu.d/luci-app-filebrowser.json b/luci-app-filebrowser/root/usr/share/luci/menu.d/luci-app-filebrowser.json
+index d1326df..0af5c77 100644
+--- a/luci-app-filebrowser/root/usr/share/luci/menu.d/luci-app-filebrowser.json
++++ b/luci-app-filebrowser/root/usr/share/luci/menu.d/luci-app-filebrowser.json
+@@ -5,6 +5,10 @@
+ 		"action": {
+ 			"type": "view",
+ 			"path": "filebrowser/status"
++		},
++		"depends": {
++			"acl": ["luci-app-filebrowser"],
++			"fs": {"/etc/config/filebrowser": "file"}
+ 		}
+ 	}
+ }
+diff --git a/luci-app-filebrowser/root/usr/share/rpcd/ucode/luci.filebrowser b/luci-app-filebrowser/root/usr/share/rpcd/ucode/luci.filebrowser
+index ce529a2..0a9dac9 100644
+--- a/luci-app-filebrowser/root/usr/share/rpcd/ucode/luci.filebrowser
++++ b/luci-app-filebrowser/root/usr/share/rpcd/ucode/luci.filebrowser
+@@ -1,34 +1,25 @@
+ 'use strict';
+ 
+-import { cursor } from 'uci';
+-import { popen, access } from 'fs';
++import { popen } from 'fs';
+ 
+-function find_binary() {
+-	const uci = cursor();
+-	const exec_dir = uci.get('filebrowser', '@global[0]', 'executable_directory') || '/tmp';
+-	const fb_bin = exec_dir + '/filebrowser';
+-	return access(fb_bin) ? fb_bin : null;
+-}
+-
+-return {
++const methods = {
+ 	status: {
+ 		call: function() {
+-			const fb_bin = find_binary();
+-			if (!fb_bin) return { status: false, version: '' };
+-
+-			const f = popen(`pgrep -f '${replace(fb_bin, "'", "'\\''")}' >/dev/null 2>&1; echo $?`);
+-			if (!f) return { status: false };
+-			const code = trim(f.read('all'));
+-			f.close();
+-
++			let running = false;
+ 			let version = '';
+-			const vf = popen(`"${fb_bin}" version 2>/dev/null | head -1`);
+-			if (vf) {
+-				version = trim(vf.read('all'));
+-				vf.close();
++			const process = popen('pidof filebrowser 2>/dev/null');
++			if (process) {
++				running = length(trim(process.read('all'))) > 0;
++				process.close();
+ 			}
+-
+-			return { status: (code === '0'), version: version };
++			const binary = popen('/usr/bin/filebrowser version 2>/dev/null');
++			if (binary) {
++				version = trim(binary.read('all'));
++				binary.close();
++			}
++			return { status: running, version: version };
+ 		}
+ 	}
+ };
++
++return { 'luci.filebrowser': methods };

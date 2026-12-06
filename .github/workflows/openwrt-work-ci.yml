@@ -286,13 +286,24 @@ jobs:
       - name: Update feeds
         run: |
           ./scripts/feeds update -a
+          # Repair the kenzo LuCI view and status RPC after fetching its sources.
+          git apply --check --directory=feeds/kenzo .github/patches/luci-app-filebrowser.patch
+          git apply --directory=feeds/kenzo .github/patches/luci-app-filebrowser.patch
           # kenzok8/small README: remove package conflicts before install.
           rm -rf feeds/luci/applications/luci-app-mosdns
           rm -rf feeds/packages/net/{alist,adguardhome,mosdns,xray*,v2ray*,sing*,smartdns}
           rm -rf feeds/packages/utils/v2dat
           rm -rf feeds/packages/lang/golang
           git clone https://github.com/kenzok8/golang -b 1.26 feeds/packages/lang/golang
+          # Keep the File Browser frontend and backend on the same UCI schema.
+          ./scripts/feeds install -p kenzo filebrowser luci-app-filebrowser
           ./scripts/feeds install -a
+          for package in filebrowser luci-app-filebrowser; do
+            test "$(readlink -f "package/feeds/kenzo/${package}")" = "$(readlink -f "feeds/kenzo/${package}")" || {
+              echo "::error::File Browser must use the patched kenzo feed: ${package}"
+              exit 1
+            }
+          done
 
       - name: Generate configuration file
         run: |
@@ -574,10 +585,10 @@ jobs:
           #
           sed -i 's/^[ \t]*//g' ./.config
           make defconfig
-          # Fail early if a missing source or dependency silently drops WebDAV.
-          for package in gowebdav luci-app-webdav; do
+          # Fail early if a missing source or dependency silently drops either app.
+          for package in gowebdav luci-app-webdav filebrowser luci-app-filebrowser; do
             grep -qx "CONFIG_PACKAGE_${package}=y" .config || {
-              echo "::error::WebDAV package was not selected: ${package}"
+              echo "::error::Required package was not selected: ${package}"
               exit 1
             }
           done
