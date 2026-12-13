@@ -80,6 +80,8 @@ jobs:
             echo "[Info] Rebase and merge the latest ${REPO_BRANCH} branch (${REPO_URL}) to current ${CURBRANCH} branch ..."
             ## rebase need same history: git rebase -r openwrt/${REPO_BRANCH}
             #allow unrelated histories when merge
+            # Preserve both sets of ignore rules when merging unrelated histories.
+            echo '.gitignore merge=union' >> .git/info/attributes
             git merge --allow-unrelated-histories --no-edit ${REPO_BRANCH}
             git status
             git log -3
@@ -228,6 +230,8 @@ jobs:
           echo "[Info] Rebase and merge the latest ${REPO_BRANCH} branch (${REPO_URL}) to current ${CURBRANCH} branch ..."
           ## rebase need same history: git rebase -r openwrt/${REPO_BRANCH}
           #allow unrelated histories when merge
+          # Preserve both sets of ignore rules when merging unrelated histories.
+          echo '.gitignore merge=union' >> .git/info/attributes
           git merge --allow-unrelated-histories --no-edit ${REPO_BRANCH}
           git status
           git log -3
