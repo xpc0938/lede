@@ -443,7 +443,6 @@ jobs:
           CONFIG_PACKAGE_libzstd=y
           CONFIG_PACKAGE_losetup=y
           CONFIG_PACKAGE_lsof=y
-          CONFIG_PACKAGE_luci-app-airplay2=y
           CONFIG_PACKAGE_luci-app-aria2=y
           CONFIG_PACKAGE_luci-app-filebrowser=y
           CONFIG_PACKAGE_luci-app-hd-idle=y
@@ -458,7 +457,6 @@ jobs:
           CONFIG_PACKAGE_luci-app-verysync=y
           CONFIG_PACKAGE_luci-app-webdav=y
           CONFIG_PACKAGE_luci-compat=y
-          CONFIG_PACKAGE_luci-i18n-airplay2-zh-cn=y
           CONFIG_PACKAGE_luci-i18n-aria2-zh-cn=y
           CONFIG_PACKAGE_luci-i18n-filebrowser-zh-cn=y
           CONFIG_PACKAGE_luci-i18n-hd-idle-zh-cn=y
@@ -490,7 +488,6 @@ jobs:
           # CONFIG_PACKAGE_samba4-server is not set
           CONFIG_PACKAGE_sed=y
           CONFIG_PACKAGE_sgdisk=y
-          CONFIG_PACKAGE_shairport-sync-openssl=y
           # CONFIG_PACKAGE_strace is not set
           CONFIG_PACKAGE_tar=y
           CONFIG_PACKAGE_tcpdump=y
@@ -588,6 +585,11 @@ jobs:
           #
           sed -i 's/^[ \t]*//g' ./.config
           make defconfig
+          # This firmware does not use an AirPlay receiver.
+          if grep -E '^CONFIG_PACKAGE_(luci-app-airplay2|luci-i18n-airplay2-zh-cn|shairport-sync-openssl)=[ym]$' .config; then
+            echo '::error::An AirPlay package was selected after make defconfig'
+            exit 1
+          fi
           # Fail early if a missing source or dependency silently drops either app.
           for package in gowebdav luci-app-webdav filebrowser luci-app-filebrowser; do
             grep -qx "CONFIG_PACKAGE_${package}=y" .config || {
