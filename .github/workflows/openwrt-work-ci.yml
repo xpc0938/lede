@@ -618,70 +618,102 @@ jobs:
           du -h --max-depth=1 ./build_dir
           du -h --max-depth=1 ./bin
 
-      - name: Prepare artifact and Release version
+      - name: Verify EFI firmware image
+        shell: bash
         run: |
-          DATE="$(cat .compile_date)"
-          mkdir -p ./artifact/package
-          mkdir -p ./artifact/buildinfo
-          rm -rf $(find ./bin/targets/ -type d -name "packages")
-          cp -rf $(find ./bin/packages/ -type f -name "*.ipk") ./artifact/package/
-          cp -rf $(find ./bin/targets/ -type f -name "*.buildinfo" -o -name "*.manifest") ./artifact/buildinfo/
-          configfile=$(ls config-* diffconfig-*)
-          [ -n "${configfile}" ] && cp -rf ${configfile} ./artifact/buildinfo/
-          [ -f sha256sums ] && cp -rf sha256sums ./artifact/buildinfo/
-          # generate sha256sum for openwrt-squashfs-combined-efi
-          for file in $(ls bin/targets/*/*/openwrt-*-*-generic-squashfs-combined-efi.img.gz); do sha256sum $file > $file.sha256sum; done
+          cd bin/targets/x86/64
+          shopt -s nullglob
+          efi_images=(*-generic-squashfs-combined-efi.img.gz)
+          if (( ${#efi_images[@]} != 1 )) || [[ ! -s "${efi_images[0]}" ]]; then
+            echo '::error::Expected one non-empty x86/64 squashfs EFI image'
+            exit 1
+          fi
 
-          #general release log
-          echo -en "Compile by ${RUNNER_ENVIRONMENT} ($(id -un)@$(hostname))\n\n" > commit-log
-          echo -en "Buildinfo.version: $(cat bin/targets/x86/64/version.buildinfo | head -1)\n" | tee -a commit-log
-          echo -en "Kernel.version: $(cat bin/targets/*/*/*.manifest | grep "^kernel" | awk -F"-" '{print $2}' | awk '{print $1}')\n" | tee -a commit-log
-          lastcommit=$(git log openwrt/${REPO_BRANCH} -1 | grep "commit" | awk '{print $2}')
-          lastcommiturl=${REPO_URL%.git*}/commit/${lastcommit}
-          echo -en "Commit url for the current release: ${lastcommiturl}\n\n" | tee -a commit-log
-          echo "openwrt/${REPO_BRANCH} commit history log:" | tee -a commit-log
-          git log openwrt/${REPO_BRANCH} -3 | tee -a commit-log
-          echo -en "\nImages Sha256sums:\n" | tee -a commit-log
-          echo -en "$(cat bin/targets/*/*/sha256sums | grep "\.img" | grep "combined" | awk '{temp=$1; $1=$2; $2=temp; sub(/^\*/, "", $1); print}')\n" | tee -a commit-log
+          image="${efi_images[0]}"
+          sha256sum -- "$image" > "$image.sha256sum"
+          sha256sum --check -- "$image.sha256sum"
 
-          #upload release package
-          ##need permissions: contents: write
-          gh repo set-default xpc0938/lede
-          release_files="$(ls bin/targets/*/*/openwrt-*-*-generic-squashfs-combined* bin/targets/*/*/*.buildinfo bin/targets/*/*/*.manifest bin/targets/*/*/sha256sums)"
-          [ -f commit-log ] && gh release create --latest openwrt-release-${DATE} -F commit-log ${release_files} || {
-            gh release create --generate-notes --latest openwrt-release-${DATE} ${release_files}
-          }
+      - name: Upload firmware openwrt-squashfs-combined-efi
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenWrt_firmware_openwrt-squashfs-combined-efi-${{ matrix.os }}
+          overwrite: true
+          if-no-files-found: error
+          path: |
+            ./bin/targets/x86/64/*-generic-squashfs-combined-efi.img.gz
+            ./bin/targets/x86/64/*-generic-squashfs-combined-efi.img.gz.sha256sum
+            ./config-*
+            ./diffconfig-*
+
+      - name: Upload all firmware
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenWrt_all_firmware-${{ matrix.os }}
+          overwrite: true
+          if-no-files-found: error
+          path: |
+            ./bin/targets/
+            !./bin/targets/**/packages/**
+            ./config-*
+            ./diffconfig-*
+
+      - name: Prepare build information
+        shell: bash
+        run: |
+          date="$(cat .compile_date)"
+          target_dir=bin/targets/x86/64
+          mkdir -p artifact/buildinfo
+          cp -- "$target_dir"/*.buildinfo "$target_dir"/*.manifest "$target_dir/sha256sums" \
+            "config-$date" "diffconfig-$date" artifact/buildinfo/
 
       - name: Upload buildinfo/configure
         uses: actions/upload-artifact@v4
         with:
-          name: OpenWrt_buildinfo_configiure
+          name: OpenWrt_buildinfo_configiure-${{ matrix.os }}
           overwrite: true
+          if-no-files-found: error
           path: ./artifact/buildinfo/
 
       - name: Upload package
         uses: actions/upload-artifact@v4
         with:
-          name: OpenWrt_package
+          name: OpenWrt_package-${{ matrix.os }}
           overwrite: true
-          path: ./artifact/package/
-
-      - name: Upload all firmware
-        uses: actions/upload-artifact@v4
-        with:
-          name: OpenWrt_all_firmware
-          overwrite: true
+          if-no-files-found: error
           path: |
-            ./bin/targets/
-            ./config-*
-            ./diffconfig-*
+            ./bin/packages/**/*.apk
+            ./bin/packages/**/*.ipk
 
-      - name: Upload firmware openwrt-squashfs-combined-efi
-        uses: actions/upload-artifact@v4
-        with:
-          name: OpenWrt_firmware_openwrt-squashfs-combined-efi
-          overwrite: true
-          path: |
-            ./bin/targets/*/*/openwrt-*-*-generic-squashfs-combined-efi.img.gz*
-            ./config-*
-            ./diffconfig-*
+      - name: Publish firmware Release
+        if: runner.environment == 'github-hosted'
+        shell: bash
+        run: |
+          date="$(cat .compile_date)"
+          target_dir=bin/targets/x86/64
+          upstream_ref="openwrt/$REPO_BRANCH"
+          upstream_commit="$(git rev-parse "$upstream_ref")"
+          build_commit="$(git rev-parse HEAD)"
+          shopt -s nullglob
+          release_files=(
+            "$target_dir"/*-generic-squashfs-combined*.img.gz
+            "$target_dir"/*-generic-squashfs-combined-efi.img.gz.sha256sum
+            "$target_dir"/*.buildinfo
+            "$target_dir"/*.manifest
+            "$target_dir/sha256sums"
+          )
+
+          {
+            printf 'Runner: %s\nWorkflow commit: %s\nBuild checkout: %s\n' \
+              "$RUNNER_ENVIRONMENT" "$GITHUB_SHA" "$build_commit"
+            printf 'Upstream commit: %s/commit/%s\n\n' "${REPO_URL%.git}" "$upstream_commit"
+            printf 'Buildinfo version: %s\n' "$(head -n 1 "$target_dir/version.buildinfo")"
+            awk '$1 == "kernel" { print "Kernel version: " $3; exit }' "$target_dir"/*.manifest
+            printf '\nRecent upstream commits:\n'
+            git log -3 --oneline "$upstream_ref"
+            printf '\nImage SHA-256 checksums:\n'
+            cat -- "$target_dir"/*-generic-squashfs-combined-efi.img.gz.sha256sum
+          } > commit-log
+
+          gh release create "openwrt-release-$date-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --notes-file commit-log "${release_files[@]}"
