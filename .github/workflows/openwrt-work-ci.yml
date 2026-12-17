@@ -137,7 +137,19 @@ jobs:
           g++ -v
           ld -v
 
+      - name: Free Disk Space (Ubuntu)
+        if: runner.environment == 'github-hosted'
+        uses: jlumbroso/free-disk-space@main
+        with:
+          tool-cache: true
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: false
+          swap-storage: false
+
       - name: Space cleanup and Initialization environment
+        shell: bash
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
@@ -161,12 +173,23 @@ jobs:
                   && sudo apt install gh -y;
             }
           else
-            # Match coolsnowwolf/lede hosted-runner cleanup and dependencies.
-            docker image prune -f
-            sudo -E rm -rf /usr/share/dotnet /etc/mysql /etc/php /etc/apt/sources.list.d /usr/local/lib/android
-            sudo -E apt-mark hold grub-efi-amd64-signed
+            # Ubuntu 22.04 and 24.04 images ship different packages. Pass only
+            # installed package names to apt so missing families are skipped.
+            installed_packages=$(dpkg-query -W -f='${db:Status-Status}\t${binary:Package}\n')
+            cleanup_packages=$(awk '
+              $1 != "installed" { next }
+              $2 ~ /^(azure-cli|google-chrome-stable|firefox|powershell)(:|$)/ ||
+              $2 ~ /^(aspnetcore-|dotnet-|ghc(-|:|$)|mongodb-|mysql-(server|client)|openjdk-|php[0-9]|zulu-)/ {
+                print $2
+              }
+            ' <<< "$installed_packages")
             sudo -E apt update
-            sudo -E apt -y purge azure-cli* docker* ghc* zulu* llvm* firefox google* dotnet* powershell* openjdk* mysql* php* mongodb* dotnet* snap*
+            if [[ -n "$cleanup_packages" ]]; then
+              mapfile -t packages_to_purge <<< "$cleanup_packages"
+              printf 'Purging installed runner packages: %s\n' "${packages_to_purge[*]}"
+              sudo -E apt-get -y purge "${packages_to_purge[@]}"
+            fi
+            sudo -E apt-mark hold grub-efi-amd64-signed
             sudo -E apt -y full-upgrade
             sudo -E apt -y install ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential bzip2 ccache clang cmake cpio curl device-tree-compiler flex gawk gcc-multilib g++-multilib gettext genisoimage git gperf haveged help2man intltool libc6-dev-i386 libelf-dev libfuse-dev libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses5-dev libncursesw5-dev libpython3-dev libreadline-dev libssl-dev libtool llvm lrzsz msmtp ninja-build p7zip p7zip-full patch pkgconf python3 python3-pyelftools python3-setuptools qemu-utils rsync scons squashfs-tools subversion swig texinfo uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev
             sudo -E systemctl daemon-reload
@@ -182,17 +205,6 @@ jobs:
         with:
           fetch-depth: 0 # full history so checkpatch can check commit IDs in commit messages
           #path: mnt/lede
-
-      - name: Free Disk Space (Ubuntu)
-        if: runner.environment != 'self-hosted'
-        uses: jlumbroso/free-disk-space@main
-        with:
-          tool-cache: true
-          android: true
-          dotnet: true
-          haskell: true
-          large-packages: true
-          swap-storage: true
 
       - name: 同步coolsnowwolf最新的源码
         run: |
