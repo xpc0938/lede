@@ -235,6 +235,7 @@ jobs:
           sed -i '2i src-git small https://github.com/kenzok8/small' ./feeds.conf.default
           cat >> ./feeds.conf.default <<EOF
           #by xpc
+          src-git vantage https://github.com/anothaDev/luci-theme-vantage.git;main
           #filebrowser kodexplorer
           #src-git lienol https://github.com/Lienol/openwrt-package
           #newer smartdns passwall
@@ -300,6 +301,7 @@ jobs:
             -b "$GO_BRANCH" feeds/packages/lang/golang
           # Keep the File Browser frontend and backend on the same UCI schema.
           ./scripts/feeds install -p kenzo filebrowser luci-app-filebrowser
+          ./scripts/feeds install -p vantage luci-theme-vantage
           ./scripts/feeds install -a
           for package in filebrowser luci-app-filebrowser; do
             test "$(readlink -f "package/feeds/kenzo/${package}")" = "$(readlink -f "feeds/kenzo/${package}")" || {
@@ -535,6 +537,11 @@ jobs:
           cat >> .config <<EOF
           CONFIG_PACKAGE_luci-theme-argon=y
           CONFIG_PACKAGE_luci-theme-glass=y
+          CONFIG_PACKAGE_luci-theme-vantage=y
+          CONFIG_PACKAGE_luci-i18n-vantage-theme-zh-cn=y
+          # CONFIG_PACKAGE_luci-theme-design is not set
+          # CONFIG_PACKAGE_luci-app-design-config is not set
+          # CONFIG_PACKAGE_luci-i18n-design-config-zh-cn is not set
           # CONFIG_PACKAGE_luci-theme-opentomcat is not set
           EOF
 
@@ -590,8 +597,13 @@ jobs:
             echo '::error::An AirPlay package was selected after make defconfig'
             exit 1
           fi
-          # Fail early if a missing source or dependency silently drops either app.
-          for package in gowebdav luci-app-webdav filebrowser luci-app-filebrowser; do
+          if grep -E '^CONFIG_PACKAGE_(luci-theme-design|luci-app-design-config|luci-i18n-design-config-[^=]+)=[ym]$' .config; then
+            echo '::error::A Design package was selected after make defconfig'
+            exit 1
+          fi
+          # Fail early if a missing source or dependency silently drops a required package.
+          for package in gowebdav luci-app-webdav filebrowser luci-app-filebrowser \
+            luci-theme-vantage luci-i18n-vantage-theme-zh-cn; do
             grep -qx "CONFIG_PACKAGE_${package}=y" .config || {
               echo "::error::Required package was not selected: ${package}"
               exit 1
